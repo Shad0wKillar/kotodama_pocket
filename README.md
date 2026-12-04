@@ -28,6 +28,20 @@ After delivering the transcript, Pocket requests a switch back to the previous k
 - If cleanup fails, Pocket offers the raw transcript. For either insertion mode, Pocket asks for confirmation if the cursor moves during processing. Leaving the editor discards pending work. Dictation is disabled in standard password fields.
 - If Android stops showing the microphone permission prompt, open **Settings → Apps → Kotodama Pocket → Permissions → Microphone**. Groq errors can also mean that your account has reached its usage limit or lacks access to a selected model.
 
+## Screenshots
+
+**Settings** · Choose the theme, device colors and where dictated text goes.
+
+<img src="docs/screenshots/setup.png" width="420" alt="Kotodama Pocket settings with Dark theme, device colors enabled and Insert into field selected.">
+
+**Ready to dictate** · Tap **Record** on the voice keyboard.
+
+<img src="docs/screenshots/keyboard.png" width="420" alt="Idle voice keyboard with Record, Back to typing and Setup controls.">
+
+**Recording** · The timer shows elapsed time. Tap **Stop and transcribe** when finished.
+
+<img src="docs/screenshots/recording.png" width="420" alt="Active keyboard recording at two seconds with Stop and transcribe and Cancel available.">
+
 ## Privacy and credentials
 
 Recordings and transcripts go directly to Groq for processing. Your account’s limits, pricing, and data policies apply. Pocket buffers audio in a private temporary file, releases it on completion or cancellation, transcribes long recordings in parts, and has no dictation history, analytics, or relay server. Canceling cannot recall data already sent to Groq. The app encrypts your provider key using Android Keystore. **Forget saved key** removes the stored credential from Pocket. You can revoke the key in the Groq console.
