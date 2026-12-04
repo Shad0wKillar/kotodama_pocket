@@ -23,9 +23,8 @@ final class Appearance {
   }
 
   static int style(Context c) {
-    return dark(c)
-        ? android.R.style.Theme_Material_NoActionBar
-        : android.R.style.Theme_Material_Light_NoActionBar;
+    if (dynamic(c)) return dark(c) ? R.style.PocketDarkDynamic : R.style.PocketLightDynamic;
+    return dark(c) ? R.style.PocketDark : R.style.PocketLight;
   }
 
   static boolean dynamic(Context c) {

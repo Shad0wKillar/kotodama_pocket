@@ -1,0 +1,16 @@
+<resources>
+    <style name="PocketLightDynamic" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:colorAccent">@android:color/system_accent1_700</item>
+        <item name="android:alertDialogTheme">@style/DialogLightDynamic</item>
+    </style>
+    <style name="DialogLightDynamic" parent="@android:style/Theme.Material.Light.Dialog.Alert">
+        <item name="android:colorAccent">@android:color/system_accent1_700</item>
+    </style>
+    <style name="PocketDarkDynamic" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:colorAccent">@android:color/system_accent1_200</item>
+        <item name="android:alertDialogTheme">@style/DialogDarkDynamic</item>
+    </style>
+    <style name="DialogDarkDynamic" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">@android:color/system_accent1_200</item>
+    </style>
+</resources>
