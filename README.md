@@ -2,12 +2,14 @@
 
 Dictate into an Android text field, get the cleaned text at your cursor, and return to your usual keyboard. Pocket connects directly to Groq using your own API key.
 
-**[Download Kotodama Pocket for Android](release/Kotodama-Pocket.apk?raw=true)** · Android 9 or later
+## [⬇ Download Kotodama Pocket for Android](https://raw.githubusercontent.com/Shad0wKillar/kotodama_pocket/main/release/Kotodama-Pocket.apk)
+
+Android 9 or later. The link downloads the app directly.
 
 ## Install on your phone
 
-1. Tap **Download Kotodama Pocket for Android** above. If GitHub shows a file page, tap **Download raw file**. You can also open a published GitHub Release and tap **Kotodama-Pocket.apk** under **Assets**.
-2. Open the downloaded APK. If Android asks, allow your browser or file manager to install this app, then tap **Install**. You can turn that permission off afterward.
+1. Tap **Download Kotodama Pocket for Android** above. If GitHub Mobile doesn’t start the download, open this README in your phone’s browser and tap the link there.
+2. When the download finishes, tap **Open** in the download notification, or open **Files → Downloads → Kotodama-Pocket.apk**. Tap **Install**. If Android asks for permission, tap **Settings**, enable **Allow from this source** for the app opening the file, then go back and tap **Install**.
 3. Open **Kotodama Pocket**. Tap **Get a Groq key**, create a key in your own Groq account, paste it into Pocket, and tap **Test and save key**.
 4. Tap **Allow microphone**, then **Enable voice keyboard**. Turn on **Kotodama Pocket** in Android’s keyboard settings. Keep your usual keyboard enabled too.
 5. Return to Pocket, tap **Try dictation**, then tap **Choose keyboard** and select **Kotodama Pocket**. Tap **Record**, speak, and tap **Stop and transcribe**.
