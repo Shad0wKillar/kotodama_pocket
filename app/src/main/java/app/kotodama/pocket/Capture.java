@@ -1,28 +1,27 @@
 package app.kotodama.pocket;
 
 import android.media.*;
-import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
 final class Capture {
   interface Listener {
-    void finished(byte[] wav, String problem);
+    void finished(Recording wav, String problem);
   }
 
   private static final int RATE = 16000;
-  private static final int MAX_SAMPLES = RATE * 120;
+
   private volatile boolean stopped;
 
   void stop() {
     stopped = true;
   }
 
-  void start(Listener listener) {
+  void start(java.io.File directory, Listener listener) {
     new Thread(
             () -> {
               AudioRecord mic = null;
-              byte[] result = null;
+              Recording result = null;
               String problem = null;
               try {
                 int minimum =
@@ -39,25 +38,33 @@ final class Capture {
                 if (mic.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING)
                   throw new IllegalStateException();
                 short[] frame = new short[1024];
-                ByteArrayOutputStream pcm = new ByteArrayOutputStream();
+                result = new Recording(directory);
+                byte[] frameBytes = new byte[2 * frame.length];
                 int peak = 0;
-                while (!stopped && pcm.size() < MAX_SAMPLES * 2) {
-                  int n = mic.read(frame, 0, Math.min(frame.length, MAX_SAMPLES - pcm.size() / 2));
+                while (!stopped) {
+                  int n = mic.read(frame, 0, frame.length);
                   if (n <= 0) throw new IllegalStateException();
                   for (int i = 0; i < n; i++) {
-                    pcm.write(frame[i] & 255);
-                    pcm.write((frame[i] >>> 8) & 255);
+                    frameBytes[i * 2] = (byte) frame[i];
+                    frameBytes[i * 2 + 1] = (byte) (frame[i] >>> 8);
                     peak = Math.max(peak, Math.abs((int) frame[i]));
                   }
+                  result.append(frameBytes, 0, n * 2);
                 }
-                if (peak < 120 || pcm.size() < RATE / 2) problem = "No speech detected. Try again.";
-                else result = wave(pcm.toByteArray());
+                if (peak < 120 || result.length() < RATE / 2)
+                  problem = "No speech detected. Try again.";
+              } catch (java.io.IOException storage) {
+                problem = "Recording storage unavailable. Free some space and try again.";
               } catch (SecurityException permissionDenied) {
                 problem = "Open Setup to allow microphone access.";
               } catch (RuntimeException error) {
                 problem = "Microphone unavailable. Check microphone access and try again.";
               } finally {
                 if (mic != null) mic.release();
+              }
+              if (problem != null && result != null) {
+                result.close();
+                result = null;
               }
               listener.finished(result, problem);
             },

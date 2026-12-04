@@ -26,19 +26,25 @@ public final class VoiceKeyboard extends InputMethodService {
   private final ExecutorService worker = Executors.newSingleThreadExecutor();
   private State state = State.READY;
   private Capture capture;
-  private byte[] clip;
+  private Recording clip;
+  private Output destination = Output.INSERT;
+  private boolean alreadyInserted;
+  private int drawnAccent;
   private String pending;
   private volatile int session;
   private java.util.concurrent.Future<?> request;
   private boolean drawnDark;
   private boolean selectionMoved;
   private TextView message;
+  private Chronometer timer;
+  private long recordingStart;
   private Button action, cancel;
   private String notice = "Ready to dictate";
   private boolean protectedField;
 
   @Override
   public View onCreateInputView() {
+    drawnAccent = Appearance.accent(this);
     drawnDark = Appearance.dark(this);
     android.content.Context themed =
         new android.view.ContextThemeWrapper(this, Appearance.style(this));
@@ -49,12 +55,24 @@ public final class VoiceKeyboard extends InputMethodService {
     panel.setBackgroundColor(Appearance.paper(this));
     message = new TextView(themed);
     message.setTextColor(Appearance.ink(this));
-    message.setTextSize(18);
+    message.setTextSize(20);
+    message.setTypeface(
+        android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
+    message.setPadding(dp(6), dp(2), dp(6), dp(10));
     message.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-    panel.addView(message);
+    LinearLayout header = new LinearLayout(themed);
+    header.setGravity(android.view.Gravity.CENTER_VERTICAL);
+    header.addView(message, new LinearLayout.LayoutParams(0, -2, 1f));
+    timer = new Chronometer(themed);
+    timer.setTextSize(19);
+    timer.setTypeface(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD);
+    timer.setPadding(dp(8), 0, dp(8), dp(6));
+    header.addView(timer);
+    panel.addView(header);
     action = button(panel, "Record", this::act);
     LinearLayout row = new LinearLayout(themed);
     panel.addView(row);
+    row.setPadding(0, dp(6), 0, 0);
     cancel = button(row, "Cancel", () -> reset("Canceled"));
     button(row, "Back to typing", this::back);
     button(
@@ -70,8 +88,41 @@ public final class VoiceKeyboard extends InputMethodService {
     b.setText(text);
     b.setAllCaps(false);
     b.setOnClickListener(v -> run.run());
-    parent.addView(b);
+    boolean primary = parent.getOrientation() == LinearLayout.VERTICAL;
+    int accent = Appearance.accent(this);
+    int fill =
+        primary
+            ? accent
+            : android.graphics.Color.argb(
+                28,
+                android.graphics.Color.red(accent),
+                android.graphics.Color.green(accent),
+                android.graphics.Color.blue(accent));
+    android.graphics.drawable.GradientDrawable shape =
+        new android.graphics.drawable.GradientDrawable();
+    shape.setColor(fill);
+    shape.setCornerRadius(dp(primary ? 20 : 15));
+    b.setBackground(
+        new android.graphics.drawable.RippleDrawable(
+            android.content.res.ColorStateList.valueOf(0x44888888), shape, null));
+    b.setTextColor(
+        primary ? (Appearance.dark(this) ? 0xff101713 : 0xffffffff) : Appearance.ink(this));
+    b.setTypeface(
+        android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
+    b.setTextSize(primary ? 19 : 14);
+    b.setPadding(dp(5), dp(3), dp(5), dp(3));
+    b.setMinWidth(0);
+    b.setMinimumWidth(0);
+    b.setMinHeight(dp(primary ? 64 : 48));
+    LinearLayout.LayoutParams params =
+        new LinearLayout.LayoutParams(primary ? -1 : 0, -2, primary ? 0f : 1f);
+    if (!primary && parent.getChildCount() > 0) params.setMarginStart(dp(6));
+    parent.addView(b, params);
     return b;
+  }
+
+  private int dp(int n) {
+    return Math.round(n * getResources().getDisplayMetrics().density);
   }
 
   private void back() {
@@ -102,7 +153,9 @@ public final class VoiceKeyboard extends InputMethodService {
   @Override
   public void onStartInputView(EditorInfo field, boolean restarting) {
     super.onStartInputView(field, restarting);
-    if (message != null && drawnDark != Appearance.dark(this)) setInputView(onCreateInputView());
+    if (message != null
+        && (drawnDark != Appearance.dark(this) || drawnAccent != Appearance.accent(this)))
+      setInputView(onCreateInputView());
   }
 
   @Override
@@ -138,7 +191,9 @@ public final class VoiceKeyboard extends InputMethodService {
     }
     if (capture != null) capture.stop();
     capture = null;
+    if (clip != null) clip.close();
     clip = null;
+    alreadyInserted = false;
     pending = null;
     selectionMoved = false;
     update(State.READY, text);
@@ -153,14 +208,32 @@ public final class VoiceKeyboard extends InputMethodService {
   private void draw() {
     if (message == null) return;
     message.setText(protectedField ? "Dictation unavailable in this field" : notice);
+    boolean recording = state == State.RECORDING;
+    int red = drawnDark ? 0xffffa9a4 : 0xffa72630;
+    message.setTextColor(recording ? red : Appearance.ink(this));
+    timer.setTextColor(red);
+    timer.setVisibility(recording ? View.VISIBLE : View.GONE);
+    if (recording) {
+      timer.setBase(recordingStart);
+      timer.start();
+    } else timer.stop();
+    action.setKeepScreenOn(recording);
+    action.setBackgroundTintList(
+        android.content.res.ColorStateList.valueOf(recording ? red : Appearance.accent(this)));
     action.setText(
         state == State.RECORDING
-            ? "Stop and transcribe"
+            ? "■  Stop and transcribe"
             : state == State.RETRY
                 ? "Retry transcription"
-                : state == State.REVIEW ? "Insert text" : "🎙 Record");
+                : state == State.REVIEW
+                    ? (alreadyInserted ? "Copy text" : destination.action)
+                    : state == State.PROCESSING
+                        ? "Processing…"
+                        : state == State.STOPPING ? "Stopping…" : "🎙 Record");
     action.setEnabled(!protectedField && state != State.STOPPING && state != State.PROCESSING);
     cancel.setEnabled(state != State.READY);
+    cancel.setAlpha(cancel.isEnabled() ? 1f : 0.45f);
+    action.setAlpha(action.isEnabled() ? 1f : 0.60f);
   }
 
   private void act() {
@@ -192,12 +265,17 @@ public final class VoiceKeyboard extends InputMethodService {
     }
     int ticket = ++session;
     capture = new Capture();
-    update(State.RECORDING, "Listening · two-minute maximum");
+    recordingStart = android.os.SystemClock.elapsedRealtime();
+    update(State.RECORDING, "●  Recording");
     capture.start(
+        getCacheDir(),
         (bytes, error) ->
             ui.post(
                 () -> {
-                  if (ticket != session) return;
+                  if (ticket != session) {
+                    if (bytes != null) bytes.close();
+                    return;
+                  }
                   capture = null;
                   if (error != null) {
                     reset(error);
@@ -207,7 +285,7 @@ public final class VoiceKeyboard extends InputMethodService {
                 }));
   }
 
-  void transcribe(byte[] audio) {
+  void transcribe(Recording audio) {
     int ticket = session;
     clip = audio;
     update(State.PROCESSING, "Transcribing…");
@@ -223,10 +301,9 @@ public final class VoiceKeyboard extends InputMethodService {
                   throw new Groq.Failure("Open Setup and save your Groq key again.");
                 }
                 Dictation.Result result =
-                    Dictation.run(
+                    audio.process(
                         Dictation.groq(Models.load(this)),
                         key,
-                        audio,
                         () -> {
                           if (ticket != session) return false;
                           ui.post(
@@ -238,19 +315,9 @@ public final class VoiceKeyboard extends InputMethodService {
                 ui.post(
                     () -> {
                       if (session != ticket) return;
+                      clip.close();
                       clip = null;
-                      if (result.text.isEmpty()) {
-                        reset("No speech detected.");
-                        return;
-                      }
-                      pending = result.text;
-                      if (selectionMoved || result.rawOnly)
-                        update(
-                            State.REVIEW,
-                            result.rawOnly
-                                ? "Cleanup unavailable. Insert the raw transcript?"
-                                : "Cursor moved. Insert here?");
-                      else insert();
+                      finishTranscript(result);
                     });
               } catch (Exception e) {
                 ui.post(
@@ -261,12 +328,41 @@ public final class VoiceKeyboard extends InputMethodService {
             });
   }
 
+  void finishTranscript(Dictation.Result result) {
+    destination = Output.load(this);
+    if (result.text.isEmpty()) {
+      reset("No speech detected.");
+      return;
+    }
+    pending = result.text;
+    if ((selectionMoved && destination != Output.COPY) || result.rawOnly)
+      update(
+          State.REVIEW,
+          result.rawOnly
+              ? "Cleanup unavailable. Use the raw transcript?"
+              : "Cursor moved. Insert here?");
+    else insert();
+  }
+
   private void insert() {
-    InputConnection connection = getCurrentInputConnection();
-    if (!protectedField
-        && pending != null
-        && connection != null
-        && connection.commitText(pending, 1)) back();
-    else update(State.REVIEW, "Could not insert. Try again or cancel.");
+    if (protectedField || pending == null) return;
+    if (destination != Output.COPY && !alreadyInserted) {
+      InputConnection connection = getCurrentInputConnection();
+      if (connection == null || !connection.commitText(pending, 1)) {
+        update(State.REVIEW, "Could not insert. Try again or cancel.");
+        return;
+      }
+      alreadyInserted = true;
+    }
+    if (destination != Output.INSERT) {
+      try {
+        getSystemService(android.content.ClipboardManager.class)
+            .setPrimaryClip(android.content.ClipData.newPlainText("Dictation", pending));
+      } catch (RuntimeException unavailable) {
+        update(State.REVIEW, "Clipboard unavailable. Try again or cancel.");
+        return;
+      }
+    }
+    back();
   }
 }

@@ -16,17 +16,19 @@ Dictate into an Android text field, get the cleaned text at your cursor, and ret
 
 In a chat, note, or other text field, open the keyboard and use Android’s keyboard switcher to select **Kotodama Pocket**. The position of the switcher depends on your phone and navigation settings. Pocket has its own mic button. Android displays one keyboard at a time.
 
-After insertion, Pocket requests a switch back to the previous keyboard. If Android opens the picker, select your typing keyboard. **Back to typing** also works without recording. The sample field in Pocket is a good place to practice.
+After delivering the transcript, Pocket requests a switch back to the previous keyboard. If Android opens the picker, select your typing keyboard. **Back to typing** also works without recording. The sample field in Pocket is a good place to practice.
 
 - **Theme** in the app selects **System default**, **Light**, or **Dark** for both setup and dictation.
+- **Use device colors** follows the Android 12+ system palette. Turn it off for Pocket’s own colors.
+- **Dictation output** selects **Insert into field**, **Copy to clipboard**, or **Insert and copy**. Insert is the default. Copied text is available on the Android clipboard.
 - **Choose models** changes the Groq speech and cleanup model IDs. The defaults are Whisper Large V3 Turbo and GPT-OSS 120B. **Use defaults** restores them.
-- A recording stops automatically after two minutes. **Cancel** discards the current operation. If transcription fails, **Retry transcription** reuses the clip while the keyboard stays open.
-- If cleanup fails, Pocket offers the raw transcript. If the cursor moves during processing, tap **Insert text** to confirm the destination. Leaving the editor discards pending work. Dictation is disabled in standard password fields.
+- A red recording indicator, elapsed timer and Stop button stay visible while listening. Recording continues until you stop, cancel, leave the editor, or exhaust available storage. **Cancel** discards the current operation. If transcription fails, **Retry transcription** reuses the clip while the keyboard stays open.
+- If cleanup fails, Pocket offers the raw transcript. For either insertion mode, Pocket asks for confirmation if the cursor moves during processing. Leaving the editor discards pending work. Dictation is disabled in standard password fields.
 - If Android stops showing the microphone permission prompt, open **Settings → Apps → Kotodama Pocket → Permissions → Microphone**. Groq errors can also mean that your account has reached its usage limit or lacks access to a selected model.
 
 ## Privacy and credentials
 
-Recordings and transcripts go directly to Groq for processing. Your account’s limits, pricing, and data policies apply. Pocket keeps the app’s copy of the recording in memory and has no dictation history, analytics, or relay server. Canceling cannot recall data already sent to Groq. The app encrypts your provider key using Android Keystore. **Forget saved key** removes the stored credential from Pocket. You can revoke the key in the Groq console.
+Recordings and transcripts go directly to Groq for processing. Your account’s limits, pricing, and data policies apply. Pocket buffers audio in a private temporary file, releases it on completion or cancellation, transcribes long recordings in parts, and has no dictation history, analytics, or relay server. Canceling cannot recall data already sent to Groq. The app encrypts your provider key using Android Keystore. **Forget saved key** removes the stored credential from Pocket. You can revoke the key in the Groq console.
 
 ## Build, test and publish
 
@@ -50,7 +52,7 @@ Run the offline assertions with:
 adb shell am instrument -w app.kotodama.pocket.test/app.kotodama.pocket.DeviceChecks
 ```
 
-For the live test, use a fresh, unconfigured test installation, an English system permission dialog and the standard JFK speech fixture. The test exercises setup, Keystore, both provider calls, IME controls, password protection, retry and insertion. It uses actual microphone controls and supplies known speech at the recording boundary. The script restores the previously selected keyboard and clears the test credential on normal completion. If interrupted, use **Forget saved key** before handing off the phone.
+For the live test, use a fresh, unconfigured test installation, an English system permission dialog and the standard JFK speech fixture. The test exercises setup, Keystore, both provider calls, a microphone session longer than two minutes, password protection, retry, and all three output destinations. The destination checks temporarily use the Android clipboard and restore its prior contents. It uses actual microphone controls and supplies known speech at the recording boundary. The script restores the previously selected keyboard and restores the prior credential state on normal completion. If interrupted, use **Forget saved key** before handing off the phone.
 
 ```sh
 python3 -m venv /tmp/kotodama-test

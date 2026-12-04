@@ -82,6 +82,36 @@ public final class Setup extends Activity {
                     })
                 .setNegativeButton("Cancel", null)
                 .show());
+    if (android.os.Build.VERSION.SDK_INT >= 31) {
+      Switch colors = new Switch(this);
+      colors.setText("Use device colors");
+      colors.setMinHeight(dp(48));
+      colors.setChecked(Appearance.dynamic(this));
+      colors.setOnCheckedChangeListener(
+          (v, checked) -> {
+            getSharedPreferences("display", 0).edit().putBoolean("dynamic", checked).apply();
+            recreate();
+          });
+      page.addView(colors);
+    }
+    Button destination = button("Dictation output · " + Output.load(this).label, () -> {});
+    destination.setOnClickListener(
+        v -> {
+          Output[] modes = Output.values();
+          String[] labels = new String[modes.length];
+          for (int i = 0; i < modes.length; i++) labels[i] = modes[i].label;
+          new android.app.AlertDialog.Builder(this)
+              .setTitle("Dictation output")
+              .setSingleChoiceItems(
+                  labels,
+                  Output.load(this).ordinal(),
+                  (dialog, index) -> {
+                    modes[index].save(this);
+                    destination.setText("Dictation output · " + modes[index].label);
+                    dialog.dismiss();
+                  })
+              .show();
+        });
     label("Connect Groq", 22);
     label(
         "Your recording goes to Groq for transcription. Groq also cleans up the wording. Usage"

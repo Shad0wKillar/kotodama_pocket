@@ -87,6 +87,7 @@ public final class DeviceChecks extends Instrumentation {
     try {
       stage = "Local checks";
       checkPipeline();
+      checkLongRecording();
       for (int type : new int[] {0, 129, 145, 225, 18})
         verify(VoiceKeyboard.sensitive(type), "Sensitive field accepted");
       verify(!VoiceKeyboard.sensitive(InputType.TYPE_CLASS_TEXT), "Normal field blocked");
@@ -132,6 +133,36 @@ public final class DeviceChecks extends Instrumentation {
         "Empty speech");
   }
 
+  private void checkLongRecording() throws Exception {
+    try (Recording recording = new Recording(getTargetContext().getCacheDir())) {
+      byte[] part = new byte[Recording.PART_BYTES];
+      recording.append(part, 0, part.length);
+      recording.append(part, 0, 64000);
+      int[] calls = {0};
+      Dictation.Provider provider =
+          new Dictation.Provider() {
+            public String transcribe(String key, byte[] wav) throws IOException {
+              calls[0]++;
+              if (calls[0] == 2) throw new IOException("retry");
+              verify(wav.length == (calls[0] == 1 ? part.length : 64000) + 44, "Part size");
+              return calls[0] == 1 ? "first" : "second";
+            }
+
+            public String clean(String key, String raw) {
+              return raw;
+            }
+          };
+      try {
+        recording.process(provider, "", () -> true);
+        throw new AssertionError("Expected failure");
+      } catch (IOException expected) {
+      }
+      verify(
+          recording.process(provider, "", () -> true).text.equals("first second") && calls[0] == 3,
+          "Resume from failed part");
+    }
+  }
+
   private static boolean awaitMic(Activity activity) throws InterruptedException {
     for (int i = 0; i < 30; i++) {
       Thread.sleep(100);
@@ -139,6 +170,62 @@ public final class DeviceChecks extends Instrumentation {
           == android.content.pm.PackageManager.PERMISSION_GRANTED) return true;
     }
     return false;
+  }
+
+  private void checkOutputs(Setup activity, EditText sample) throws Exception {
+    android.content.ClipboardManager clipboard =
+        activity.getSystemService(android.content.ClipboardManager.class);
+    ClipData saved = main(clipboard::getPrimaryClip);
+    try {
+      for (Output mode : Output.values()) {
+        stage = "Checking destination " + mode.name();
+        mode.save(activity);
+        main(
+            () -> {
+              clipboard.setPrimaryClip(ClipData.newPlainText("Pocket check", "baseline"));
+              sample.setText("before ");
+              sample.setSelection(sample.length());
+              sample.requestFocus();
+              return null;
+            });
+        shell("ime set app.kotodama.pocket/.VoiceKeyboard");
+        main(
+            () ->
+                activity
+                    .getSystemService(InputMethodManager.class)
+                    .showSoftInput(sample, InputMethodManager.SHOW_IMPLICIT));
+        View record = waitFor("🎙 Record");
+        VoiceKeyboard ime = (VoiceKeyboard) ((ContextWrapper) record.getContext()).getBaseContext();
+        main(
+            () -> {
+              ime.finishTranscript(new Dictation.Result("result", false));
+              return null;
+            });
+        String expected = mode == Output.COPY ? "before " : "before result";
+        String copied = mode == Output.INSERT ? "baseline" : "result";
+        boolean delivered = false;
+        for (int i = 0; i < 40; i++) {
+          delivered =
+              main(
+                  () -> {
+                    ClipData item = clipboard.getPrimaryClip();
+                    return expected.contentEquals(sample.getText())
+                        && item != null
+                        && copied.contentEquals(item.getItemAt(0).getText());
+                  });
+          if (delivered) break;
+          Thread.sleep(100);
+        }
+        verify(delivered, "Delivery " + mode.name());
+      }
+    } finally {
+      main(
+          () -> {
+            if (saved != null) clipboard.setPrimaryClip(saved);
+            else clipboard.clearPrimaryClip();
+            return null;
+          });
+    }
   }
 
   private void live(String name) throws Exception {
@@ -164,8 +251,11 @@ public final class DeviceChecks extends Instrumentation {
         Models.WHISPER.equals(defaults.speech) && Models.CLEANUP.equals(defaults.cleanup),
         "Model defaults");
     verify(!creds.configured() || token.equals(creds.read()), "Use an unused installation");
+    boolean hadKey = creds.configured();
+    Output oldOutput = Output.load(c);
     int original = Appearance.mode(c);
     try {
+      Output.INSERT.save(c);
       stage = "Provider authentication";
       Groq.check(token);
       stage = "Invalid provider key";
@@ -217,10 +307,10 @@ public final class DeviceChecks extends Instrumentation {
       java.util.concurrent.atomic.AtomicBoolean healthy =
           new java.util.concurrent.atomic.AtomicBoolean();
       capture.start(
+          c.getCacheDir(),
           (bytes, error) -> {
-            healthy.set(
-                (bytes != null && bytes.length >= 44)
-                    || "No speech detected. Try again.".equals(error));
+            healthy.set((bytes != null) || "No speech detected. Try again.".equals(error));
+            if (bytes != null) bytes.close();
             stopped.countDown();
           });
       Thread.sleep(700);
@@ -281,8 +371,10 @@ public final class DeviceChecks extends Instrumentation {
           });
       waitFor("Ready to dictate");
       click("🎙 Record");
-      waitFor("Listening · two-minute maximum");
-      Thread.sleep(500);
+      waitFor("●  Recording");
+      waitFor("■  Stop and transcribe");
+      Thread.sleep(121000);
+      waitFor("●  Recording");
       click("Cancel");
       waitFor("Canceled");
       // Substitute a known utterance at the capture boundary. The actual network,
@@ -292,7 +384,9 @@ public final class DeviceChecks extends Instrumentation {
       creds.save("invalid-testing-key");
       main(
           () -> {
-            ime.transcribe(clip);
+            Recording audio = new Recording(c.getCacheDir());
+            audio.append(clip, 44, clip.length - 44);
+            ime.transcribe(audio);
             return null;
           });
       waitFor("Retry transcription");
@@ -327,7 +421,10 @@ public final class DeviceChecks extends Instrumentation {
             String current =
                 android.provider.Settings.Secure.getString(
                     c.getContentResolver(), android.provider.Settings.Secure.DEFAULT_INPUT_METHOD);
-            if (previous.equals(current)) return;
+            if (previous.equals(current)) {
+              checkOutputs(activity, sample);
+              return;
+            }
             Thread.sleep(100);
           }
           throw new AssertionError(stage);
@@ -336,7 +433,9 @@ public final class DeviceChecks extends Instrumentation {
       }
       throw new AssertionError(stage);
     } finally {
-      creds.clear();
+      if (hadKey) creds.save(token);
+      else creds.clear();
+      oldOutput.save(c);
       Appearance.select(c, original);
     }
   }

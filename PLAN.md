@@ -19,7 +19,7 @@ Build a native Android voice input method and setup activity in this directory. 
 - Capture owns bounded, mono microphone recording and silence detection.
 - The provider client owns audio transcription, cleanup, timeouts and actionable provider errors. Keep transcript text as user data in a separate message. Preserve raw text on cleanup failure.
 - The voice input method owns visible state, record/stop/cancel, retry, editor lifecycle and insertion. Use an editor-session guard to prevent a late result from entering a different field. Block password fields and return to the previous input method after insertion.
-- Send only an explicitly recorded clip and its transcript. Keep temporary audio in memory, avoid content logs and clear abandoned work. Keep networking off the UI thread.
+- Send only an explicitly recorded clip and its transcript. Buffer audio in an unlinked app-private temporary file, upload bounded parts, avoid content logs and clear abandoned work. Keep networking off the UI thread.
 - Use readable methods, bounded resources and explicit error states. Review behavior with rapid taps, missing configuration, denied permissions, silence, focus loss, network errors and provider limits.
 
 ## Verification and handoff
@@ -38,3 +38,7 @@ Build a native Android voice input method and setup activity in this directory. 
 - The phone was left with Gboard selected, Pocket in Dark mode and the test credential removed. The APK defaults to the system theme on a fresh install.
 - The credential check covered the files Git would include and the decompressed release APK. The signing directory and .env files are ignored.
 - Physical-device coverage was one Android 16 phone. Earlier Android versions and individual third-party editors remain unverified.
+
+## Release verification for 1.1.0
+
+The Realme C75 kept recording past two minutes with the recording indicator active. The device suite exercised all three transcript destinations against an Android editor and clipboard, live Groq transcription and cleanup, microphone cancellation, password protection and retry. An offline multi-part test checked ordered text and retry from the failed part. The debug and release builds and release lint completed. The signed APK matched the installed package by SHA-256.

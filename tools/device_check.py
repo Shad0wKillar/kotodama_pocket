@@ -45,7 +45,7 @@ def run(env_file, wav_file):
             raise TimeoutError("Device fixture receiver did not start")
         with socket.create_connection(("127.0.0.1", int(port)), timeout=10) as channel:
             channel.sendall(struct.pack(">H", len(token)) + token + struct.pack(">I", len(clip)) + clip)
-        result, _ = process.communicate(timeout=220)
+        result, _ = process.communicate(timeout=360)
         print(result.strip())
         if "result=PASS" not in result:
             raise RuntimeError("Device checks failed")
