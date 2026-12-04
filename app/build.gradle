@@ -1,0 +1,29 @@
+plugins { id 'com.android.application' version '8.7.3' }
+
+android {
+    namespace 'app.kotodama.pocket'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'app.kotodama.pocket'
+        minSdk 28
+        targetSdk 35
+        versionCode 1
+        versionName '1.0.0'
+        testInstrumentationRunner 'app.kotodama.pocket.DeviceChecks'
+    }
+
+    def signingStore = rootProject.file('.signing/pocket.p12')
+    def passwordFile = rootProject.file('.signing/password')
+    if (signingStore.exists() && passwordFile.exists()) {
+        signingConfigs {
+            pocketRelease {
+                storeFile signingStore
+                storePassword passwordFile.text.trim()
+                keyAlias 'pocket'
+                keyPassword passwordFile.text.trim()
+            }
+        }
+        buildTypes.release.signingConfig = signingConfigs.pocketRelease
+    }
+}

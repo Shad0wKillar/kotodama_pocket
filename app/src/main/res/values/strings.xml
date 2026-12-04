@@ -1,0 +1,9 @@
+<resources>
+    <string name="key_removed">Key removed.</string>
+    <string name="remove_failed">Could not remove the stored key. Try again.</string>
+    <string name="get_key_browser">Open console.groq.com/keys in your browser.</string>
+    <string name="enter_key">Enter your Groq API key.</string>
+    <string name="checking_key">Checking with Groq…</string>
+    <string name="connected">Connected. Key saved on this device.</string>
+    <string name="storage_failed">Could not store the key on this device.</string>
+</resources>

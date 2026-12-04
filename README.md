@@ -1,0 +1,61 @@
+# Kotodama Pocket
+
+Dictate into an Android text field, get the cleaned text at your cursor, and return to your usual keyboard. Pocket connects directly to Groq using your own API key.
+
+**[Download Kotodama Pocket for Android](release/Kotodama-Pocket.apk?raw=true)** · Android 9 or later
+
+## Install on your phone
+
+1. Tap **Download Kotodama Pocket for Android** above. If GitHub shows a file page, tap **Download raw file**. You can also open a published GitHub Release and tap **Kotodama-Pocket.apk** under **Assets**.
+2. Open the downloaded APK. If Android asks, allow your browser or file manager to install this app, then tap **Install**. You can turn that permission off afterward.
+3. Open **Kotodama Pocket**. Tap **Get a Groq key**, create a key in your own Groq account, paste it into Pocket, and tap **Test and save key**.
+4. Tap **Allow microphone**, then **Enable voice keyboard**. Turn on **Kotodama Pocket** in Android’s keyboard settings. Keep your usual keyboard enabled too.
+5. Return to Pocket, tap **Try dictation**, then tap **Choose keyboard** and select **Kotodama Pocket**. Tap **Record**, speak, and tap **Stop and transcribe**.
+
+## Use it while typing
+
+In a chat, note, or other text field, open the keyboard and use Android’s keyboard switcher to select **Kotodama Pocket**. The position of the switcher depends on your phone and navigation settings. Pocket has its own mic button. Android displays one keyboard at a time.
+
+After insertion, Pocket requests a switch back to the previous keyboard. If Android opens the picker, select your typing keyboard. **Back to typing** also works without recording. The sample field in Pocket is a good place to practice.
+
+- **Theme** in the app selects **System default**, **Light**, or **Dark** for both setup and dictation.
+- **Choose models** changes the Groq speech and cleanup model IDs. The defaults are Whisper Large V3 Turbo and GPT-OSS 120B. **Use defaults** restores them.
+- A recording stops automatically after two minutes. **Cancel** discards the current operation. If transcription fails, **Retry transcription** reuses the clip while the keyboard stays open.
+- If cleanup fails, Pocket offers the raw transcript. If the cursor moves during processing, tap **Insert text** to confirm the destination. Leaving the editor discards pending work. Dictation is disabled in standard password fields.
+- If Android stops showing the microphone permission prompt, open **Settings → Apps → Kotodama Pocket → Permissions → Microphone**. Groq errors can also mean that your account has reached its usage limit or lacks access to a selected model.
+
+## Privacy and credentials
+
+Recordings and transcripts go directly to Groq for processing. Your account’s limits, pricing, and data policies apply. Pocket keeps the app’s copy of the recording in memory and has no dictation history, analytics, or relay server. Canceling cannot recall data already sent to Groq. The app encrypts your provider key using Android Keystore. **Forget saved key** removes the stored credential from Pocket. You can revoke the key in the Groq console.
+
+## Build, test and publish
+
+Open this directory in Android Studio with SDK Platform 35, Android Build Tools 34.0.0 and JDK 17. The project includes the Gradle 8.9 wrapper. Point `ANDROID_HOME` or an ignored `local.properties` file at your SDK.
+
+```sh
+./gradlew :app:assembleDebug :app:assembleRelease
+```
+
+The release APK in **release/** is signed. **Back up the private .signing directory securely before publishing.** It contains the update signing key and its password. Keep both out of Git and release assets. On the original build machine Gradle uses those files automatically. Without them the release build is unsigned. Future updates to this app need the same signing key and a higher version code.
+
+To publish on GitHub, include the signed APK and checksum in **release/** so the download link above works immediately. Create a GitHub Release and attach those same two files as assets. For an update, replace both files together. To verify the download on a computer, run `sha256sum -c SHA256SUMS` from the directory containing both files.
+
+### Device checks
+
+Use an unlocked, dedicated Android 10+ test phone with USB debugging. For a development installation, build and install the debug app and its matching test APK with `./gradlew :app:installDebug :app:installDebugAndroidTest`. Android requires matching signatures. A debug build and the published build use different keys, so use a separate test device for development.
+
+Run the offline assertions with:
+
+```sh
+adb shell am instrument -w app.kotodama.pocket.test/app.kotodama.pocket.DeviceChecks
+```
+
+For the live test, use a fresh, unconfigured test installation, an English system permission dialog and the standard JFK speech fixture. The test exercises setup, Keystore, both provider calls, IME controls, password protection, retry and insertion. It uses actual microphone controls and supplies known speech at the recording boundary. The script restores the previously selected keyboard and clears the test credential on normal completion. If interrupted, use **Forget saved key** before handing off the phone.
+
+```sh
+python3 -m venv /tmp/kotodama-test
+curl -fL https://raw.githubusercontent.com/ggml-org/whisper.cpp/master/samples/jfk.wav -o /tmp/kotodama-jfk.wav
+/tmp/kotodama-test/bin/python tools/device_check.py /private/path/to/.env /tmp/kotodama-jfk.wav
+```
+
+The test reads `GROQ_API_KEY` from the supplied private file. No provider key belongs in this repository. APK users configure everything in the app.
