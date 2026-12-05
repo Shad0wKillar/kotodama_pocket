@@ -10,7 +10,6 @@ import android.view.inputmethod.InputMethodManager;
 import android.view.inspector.WindowInspector;
 import android.widget.*;
 import java.io.*;
-import java.lang.reflect.Field;
 import java.util.concurrent.Callable;
 import java.util.concurrent.FutureTask;
 
@@ -95,10 +94,12 @@ public final class DeviceChecks extends Instrumentation {
       verify(wav.length == 32044 && wav[0] == 'R' && wav[8] == 'W' && wav[36] == 'd', "WAV header");
       verify(Groq.status(429).getMessage().contains("limit"), "Rate limit");
       verify(Groq.status(401).getMessage().contains("key"), "Unauthorized");
+      if (args != null && args.containsKey("background")) background();
       if (args != null && args.containsKey("socket")) live(args.getString("socket"));
       report.putString("result", "PASS");
       finish(Activity.RESULT_OK, report);
     } catch (Throwable e) {
+      android.util.Log.e("PocketChecks", stage, e);
       report.putString("failed", stage + " (" + e.getClass().getSimpleName() + ")");
       finish(Activity.RESULT_CANCELED, report);
     }
@@ -194,11 +195,10 @@ public final class DeviceChecks extends Instrumentation {
                 activity
                     .getSystemService(InputMethodManager.class)
                     .showSoftInput(sample, InputMethodManager.SHOW_IMPLICIT));
-        View record = waitFor("🎙 Record");
-        VoiceKeyboard ime = (VoiceKeyboard) ((ContextWrapper) record.getContext()).getBaseContext();
+        DictationService service = startFixtureSession();
         main(
             () -> {
-              ime.finishTranscript(new Dictation.Result("result", false));
+              service.finishTranscript(new Dictation.Result("result", false));
               return null;
             });
         String expected = mode == Output.COPY ? "before " : "before result";
@@ -225,6 +225,176 @@ public final class DeviceChecks extends Instrumentation {
             else clipboard.clearPrimaryClip();
             return null;
           });
+    }
+  }
+
+  // Keep the real service, editor identity and notification. Replace only the live mic input.
+  private DictationService startFixtureSession() throws Exception {
+    click("🎙 Record");
+    waitFor("●  Recording");
+    return main(() -> {
+      DictationService service = DictationService.active;
+      service.releaseSessionResources();
+      return service;
+    });
+  }
+
+  private Notification recordingNotification(Context c) throws Exception {
+    NotificationManager manager = c.getSystemService(NotificationManager.class);
+    for (int i = 0; i < 100; i++) {
+      for (android.service.notification.StatusBarNotification posted : manager.getActiveNotifications()) {
+        Notification n = posted.getNotification();
+        if (posted.getId() == 1 && n.actions != null && n.actions.length == 2) return n;
+      }
+      Thread.sleep(50);
+    }
+    throw new AssertionError("Recording controls missing from notification");
+  }
+
+  private void background() throws Exception {
+    Context c = getTargetContext();
+    Output previous = Output.load(c);
+    Setup activity = (Setup) startActivitySync(
+        new Intent(c, Setup.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+    EditText sample = (EditText) waitFor("Try dictation");
+    android.content.ClipboardManager clipboard = c.getSystemService(android.content.ClipboardManager.class);
+    ClipData saved = main(clipboard::getPrimaryClip);
+    try {
+      Output.INSERT.save(c);
+      shell("ime set app.kotodama.pocket/.VoiceKeyboard");
+      main(() -> {
+        sample.requestFocus();
+        return activity.getSystemService(InputMethodManager.class).showSoftInput(sample, 0);
+      });
+      if (Build.VERSION.SDK_INT >= 33 && c.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+          != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+        click("Allow recording notifications");
+        for (int i = 0; i < 40; i++) {
+          android.view.accessibility.AccessibilityNodeInfo root = getUiAutomation().getRootInActiveWindow();
+          if (root != null) {
+            java.util.List<android.view.accessibility.AccessibilityNodeInfo> options =
+                root.findAccessibilityNodeInfosByViewId("com.android.permissioncontroller:id/permission_allow_button");
+            if (!options.isEmpty()) {
+              options.get(0).performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK);
+              break;
+            }
+          }
+          Thread.sleep(150);
+        }
+        main(() -> {
+          sample.requestFocus();
+          return activity.getSystemService(InputMethodManager.class).showSoftInput(sample, 0);
+        });
+      }
+      checkOutputs(activity, sample);
+      Output.INSERT.save(c);
+      DictationService switched = startFixtureSession();
+      String existing = main(() -> sample.getText().toString());
+      main(() -> {
+        sample.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        activity.getSystemService(InputMethodManager.class).restartInput(sample);
+        return null;
+      });
+      waitForIdleSync();
+      main(() -> {
+        switched.finishTranscript(new Dictation.Result("fallback", true));
+        return null;
+      });
+      waitFor("Dictation unavailable in this field");
+      verify(main(() -> existing.contentEquals(sample.getText()) &&
+          "fallback".contentEquals(clipboard.getPrimaryClip().getItemAt(0).getText())),
+          "Password-field fallback");
+      main(() -> {
+        sample.setInputType(InputType.TYPE_CLASS_TEXT);
+        activity.getSystemService(InputMethodManager.class).restartInput(sample);
+        return null;
+      });
+      waitForIdleSync();
+      click("🎙 Record");
+      waitFor("●  Recording");
+      Notification quick = recordingNotification(c);
+      quick.actions[0].actionIntent.send();
+      for (int i = 0; i < 100 && main(() -> DictationService.active != null &&
+          DictationService.active.state == DictationService.State.RECORDING); i++) Thread.sleep(50);
+      verify(main(() -> DictationService.active == null ||
+          DictationService.active.state != DictationService.State.RECORDING), "Notification stop failed");
+      main(() -> { DictationService.cancelSession(); return null; });
+      click("🎙 Record");
+      waitFor("●  Recording");
+      DictationService original = main(() -> DictationService.active);
+      long start = main(() -> original.recordingStart);
+      shell("cmd statusbar expand-notifications");
+      Thread.sleep(1100);
+      shell("cmd statusbar collapse");
+      Thread.sleep(700);
+      shell("input keyevent BACK");
+      shell("input keyevent HOME");
+      Thread.sleep(800);
+      verify(main(() -> original == DictationService.active &&
+          original.state == DictationService.State.RECORDING && start == original.recordingStart),
+          "Recording interrupted while away");
+      main(() -> { activity.finishAndRemoveTask(); return null; });
+      Thread.sleep(121000);
+      verify(main(() -> original == DictationService.active && original.state == DictationService.State.RECORDING),
+          "Removing the app task stopped the recording");
+      if (Build.VERSION.SDK_INT >= 29) {
+        verify(c.getSystemService(android.media.AudioManager.class).getActiveRecordingConfigurations()
+            .stream().anyMatch(config -> !config.isClientSilenced() &&
+                config.getClientAudioSource() == android.media.MediaRecorder.AudioSource.MIC),
+            "Background microphone silenced");
+      }
+      Notification n = recordingNotification(c);
+      n.actions[1].actionIntent.send();
+      for (int i = 0; i < 50 && main(() -> DictationService.active != null); i++) Thread.sleep(100);
+      verify(main(() -> DictationService.active == null), "Notification cancel failed");
+
+      shell("am start -n app.kotodama.pocket/.Setup");
+      EditText field = (EditText) waitFor("Try dictation");
+      main(() -> {
+        field.requestFocus();
+        return c.getSystemService(InputMethodManager.class).showSoftInput(field, 0);
+      });
+      String before = main(() -> field.getText().toString());
+      Output.INSERT.save(c);
+      DictationService service = startFixtureSession();
+      n.actions[1].actionIntent.send();
+      waitForIdleSync();
+      verify(main(() -> service == DictationService.active), "Stale notification canceled new recording");
+      Recording fixture = new Recording(c.getCacheDir());
+      try (InputStream input = new ParcelFileDescriptor.AutoCloseInputStream(
+          getUiAutomation().executeShellCommand("cat /data/local/tmp/pocket-test-speech.wav"))) {
+        DataInputStream audio = new DataInputStream(input);
+        audio.readFully(new byte[44]);
+        byte[] buf = new byte[8192];
+        int count;
+        while ((count = audio.read(buf)) > 0) fixture.append(buf, 0, count);
+      }
+      main(() -> {
+        service.transcribe(fixture);
+        return null;
+      });
+      shell("am start -a android.settings.SETTINGS");
+      for (int i = 0; i < 900 && main(() -> DictationService.active != null); i++) {
+        if (main(() -> service.state == DictationService.State.RETRY ||
+              service.state == DictationService.State.REVIEW)) throw new AssertionError(main(() -> service.status));
+        Thread.sleep(100);
+      }
+      verify(main(() -> DictationService.active == null), "Transcription timed out");
+      shell("am start -n app.kotodama.pocket/.Setup");
+      waitFor("Try dictation");
+      verify(main(() -> clipboard.getPrimaryClip().getItemAt(0).getText().toString()
+          .toLowerCase(java.util.Locale.ROOT).contains("country")), "Missing background transcript");
+      verify(main(() -> before.contentEquals(field.getText())), "Wrote to background field");
+      verify("app.kotodama.pocket/.VoiceKeyboard".equals(android.provider.Settings.Secure.getString(
+          c.getContentResolver(), android.provider.Settings.Secure.DEFAULT_INPUT_METHOD)), "Keyboard switched");
+    } finally {
+      main(() -> {
+        DictationService.cancelSession();
+        if (saved != null) clipboard.setPrimaryClip(saved);
+        else clipboard.clearPrimaryClip();
+        return null;
+      });
+      previous.save(c);
     }
   }
 
@@ -379,14 +549,13 @@ public final class DeviceChecks extends Instrumentation {
       waitFor("Canceled");
       // Substitute a known utterance at the capture boundary. The actual network,
       // clipboard-independent editor insertion and IME switch run normally.
-      VoiceKeyboard ime =
-          (VoiceKeyboard) ((android.content.ContextWrapper) record.getContext()).getBaseContext();
+      DictationService service = startFixtureSession();
       creds.save("invalid-testing-key");
       main(
           () -> {
             Recording audio = new Recording(c.getCacheDir());
             audio.append(clip, 44, clip.length - 44);
-            ime.transcribe(audio);
+            service.transcribe(audio);
             return null;
           });
       waitFor("Retry transcription");
@@ -397,16 +566,12 @@ public final class DeviceChecks extends Instrumentation {
       for (int i = 0; i < 1000; i++) {
         String action = main(() -> ((Button) record).getText().toString());
         if ("Insert text".equals(action)) {
-          Field notice = VoiceKeyboard.class.getDeclaredField("notice");
-          notice.setAccessible(true);
           stage = "Live cleanup must succeed";
-          verify(!main(() -> ((String) notice.get(ime)).contains("Cleanup unavailable")), stage);
+          verify(!main(() -> service.status.contains("Cleanup unavailable")), stage);
           click("Insert text");
         }
         if ("Retry transcription".equals(action)) {
-          Field notice = VoiceKeyboard.class.getDeclaredField("notice");
-          notice.setAccessible(true);
-          stage = "Retry failed: " + main(() -> (String) notice.get(ime));
+          stage = "Retry failed: " + main(() -> service.status);
           throw new AssertionError(stage);
         }
         if (main(
@@ -416,7 +581,9 @@ public final class DeviceChecks extends Instrumentation {
                     .toString()
                     .toLowerCase(java.util.Locale.ROOT)
                     .contains("country"))) {
-          stage = "Return to previous keyboard";
+          waitFor("🎙 Record");
+          click("Back to typing");
+          stage = "Explicit return to previous keyboard";
           for (int j = 0; j < 50; j++) {
             String current =
                 android.provider.Settings.Secure.getString(

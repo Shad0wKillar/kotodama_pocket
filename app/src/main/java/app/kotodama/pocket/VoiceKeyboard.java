@@ -4,43 +4,27 @@ import android.Manifest;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.inputmethodservice.InputMethodService;
-import android.os.Handler;
 import android.text.InputType;
 import android.view.View;
 import android.view.inputmethod.*;
 import android.widget.*;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import app.kotodama.pocket.DictationService.State;
+
 
 public final class VoiceKeyboard extends InputMethodService {
-  private enum State {
-    READY,
-    RECORDING,
-    STOPPING,
-    PROCESSING,
-    RETRY,
-    REVIEW
-  }
-
-  private final Handler ui = new Handler(android.os.Looper.getMainLooper());
-  private final ExecutorService worker = Executors.newSingleThreadExecutor();
-  private State state = State.READY;
-  private Capture capture;
-  private Recording clip;
-  private Output destination = Output.INSERT;
-  private boolean alreadyInserted;
+  static VoiceKeyboard current;
+  private boolean drawnDark, protectedField = true;
   private int drawnAccent;
-  private String pending;
-  private volatile int session;
-  private java.util.concurrent.Future<?> request;
-  private boolean drawnDark;
-  private boolean selectionMoved;
   private TextView message;
   private Chronometer timer;
-  private long recordingStart;
   private Button action, cancel;
-  private String notice = "Ready to dictate";
-  private boolean protectedField;
+  private Object editor;
+
+  @Override
+  public void onCreate() {
+    super.onCreate();
+    current = this;
+  }
 
   @Override
   public View onCreateInputView() {
@@ -73,7 +57,7 @@ public final class VoiceKeyboard extends InputMethodService {
     LinearLayout row = new LinearLayout(themed);
     panel.addView(row);
     row.setPadding(0, dp(6), 0, 0);
-    cancel = button(row, "Cancel", () -> reset("Canceled"));
+    cancel = button(row, "Cancel", () -> DictationService.cancelSession());
     button(row, "Back to typing", this::back);
     button(
         row,
@@ -126,7 +110,6 @@ public final class VoiceKeyboard extends InputMethodService {
   }
 
   private void back() {
-    reset("Ready to dictate");
     if (!switchToPreviousInputMethod())
       getSystemService(InputMethodManager.class).showInputMethodPicker();
   }
@@ -147,7 +130,8 @@ public final class VoiceKeyboard extends InputMethodService {
   public void onStartInput(EditorInfo field, boolean restarting) {
     super.onStartInput(field, restarting);
     protectedField = field == null || sensitive(field.inputType);
-    reset("Ready to dictate");
+    editor = new Object();
+    draw();
   }
 
   @Override
@@ -156,65 +140,54 @@ public final class VoiceKeyboard extends InputMethodService {
     if (message != null
         && (drawnDark != Appearance.dark(this) || drawnAccent != Appearance.accent(this)))
       setInputView(onCreateInputView());
+    if (editor == null) editor = new Object();
+    draw();
   }
 
   @Override
   public void onFinishInputView(boolean finishing) {
-    reset("Ready to dictate");
+    editor = null;
     super.onFinishInputView(finishing);
   }
 
   @Override
   public void onFinishInput() {
-    reset("Ready to dictate");
+    editor = null;
     super.onFinishInput();
   }
 
   @Override
   public void onDestroy() {
-    reset("Ready to dictate");
-    worker.shutdownNow();
+    editor = null;
+    if (current == this) current = null;
     super.onDestroy();
   }
 
   @Override
   public void onUpdateSelection(int oldStart, int oldEnd, int start, int end, int a, int b) {
     super.onUpdateSelection(oldStart, oldEnd, start, end, a, b);
-    if (state != State.READY && (start != oldStart || end != oldEnd)) selectionMoved = true;
+    DictationService service = DictationService.active;
+    if (service != null && (start != oldStart || end != oldEnd)) service.selectionMoved = true;
   }
 
-  private void reset(String text) {
-    session++;
-    if (request != null) {
-      request.cancel(true);
-      request = null;
-    }
-    if (capture != null) capture.stop();
-    capture = null;
-    if (clip != null) clip.close();
-    clip = null;
-    alreadyInserted = false;
-    pending = null;
-    selectionMoved = false;
-    update(State.READY, text);
+  Object target() {
+    return !protectedField && isInputViewShown() && getCurrentInputConnection() != null
+        ? editor : null;
   }
 
-  private void update(State next, String text) {
-    state = next;
-    notice = text;
-    draw();
-  }
-
-  private void draw() {
-    if (message == null) return;
-    message.setText(protectedField ? "Dictation unavailable in this field" : notice);
+  void draw() {
+    if (message == null || action == null || cancel == null) return;
+    DictationService service = DictationService.active;
+    State state = service == null ? State.READY : service.state;
+    String notice = service == null ? DictationService.notice : service.status;
+    message.setText(protectedField && state == State.READY ? "Dictation unavailable in this field" : notice);
     boolean recording = state == State.RECORDING;
     int red = drawnDark ? 0xffffa9a4 : 0xffa72630;
     message.setTextColor(recording ? red : Appearance.ink(this));
     timer.setTextColor(red);
     timer.setVisibility(recording ? View.VISIBLE : View.GONE);
     if (recording) {
-      timer.setBase(recordingStart);
+      timer.setBase(service.recordingStart);
       timer.start();
     } else timer.stop();
     action.setKeepScreenOn(recording);
@@ -226,143 +199,36 @@ public final class VoiceKeyboard extends InputMethodService {
             : state == State.RETRY
                 ? "Retry transcription"
                 : state == State.REVIEW
-                    ? (alreadyInserted ? "Copy text" : destination.action)
+                    ? service.reviewAction()
                     : state == State.PROCESSING
                         ? "Processing…"
                         : state == State.STOPPING ? "Stopping…" : "🎙 Record");
-    action.setEnabled(!protectedField && state != State.STOPPING && state != State.PROCESSING);
+    action.setEnabled(
+        !DictationService.starting
+            && (!protectedField || state != State.READY)
+            && state != State.STOPPING
+            && state != State.PROCESSING);
     cancel.setEnabled(state != State.READY);
     cancel.setAlpha(cancel.isEnabled() ? 1f : 0.45f);
     action.setAlpha(action.isEnabled() ? 1f : 0.60f);
   }
 
   private void act() {
-    if (protectedField) return;
-    switch (state) {
-      case REVIEW:
-        insert();
-        return;
-      case RETRY:
-        transcribe(clip);
-        return;
-      case RECORDING:
-        update(State.STOPPING, "Finishing recording…");
-        capture.stop();
-        return;
-      case READY:
-        break;
-      default:
-        return;
+    DictationService service = DictationService.active;
+    if (service != null) {
+      service.act();
+      return;
     }
+    if (target() == null || DictationService.starting) return;
     if (!new Credentials(this).configured()) {
-      reset("Open Setup to connect your Groq account.");
+      DictationService.showNotice("Open Setup to connect your Groq account.");
       return;
     }
     if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
         != PackageManager.PERMISSION_GRANTED) {
-      reset("Open Setup to allow microphone access.");
+      DictationService.showNotice("Open Setup to allow microphone access.");
       return;
     }
-    int ticket = ++session;
-    capture = new Capture();
-    recordingStart = android.os.SystemClock.elapsedRealtime();
-    update(State.RECORDING, "●  Recording");
-    capture.start(
-        getCacheDir(),
-        (bytes, error) ->
-            ui.post(
-                () -> {
-                  if (ticket != session) {
-                    if (bytes != null) bytes.close();
-                    return;
-                  }
-                  capture = null;
-                  if (error != null) {
-                    reset(error);
-                    return;
-                  }
-                  transcribe(bytes);
-                }));
-  }
-
-  void transcribe(Recording audio) {
-    int ticket = session;
-    clip = audio;
-    update(State.PROCESSING, "Transcribing…");
-    request =
-        worker.submit(
-            () -> {
-              try {
-                if (ticket != session) return;
-                String key;
-                try {
-                  key = new Credentials(this).read();
-                } catch (Exception e) {
-                  throw new Groq.Failure("Open Setup and save your Groq key again.");
-                }
-                Dictation.Result result =
-                    audio.process(
-                        Dictation.groq(Models.load(this)),
-                        key,
-                        () -> {
-                          if (ticket != session) return false;
-                          ui.post(
-                              () -> {
-                                if (ticket == session) update(State.PROCESSING, "Cleaning up…");
-                              });
-                          return true;
-                        });
-                ui.post(
-                    () -> {
-                      if (session != ticket) return;
-                      clip.close();
-                      clip = null;
-                      finishTranscript(result);
-                    });
-              } catch (Exception e) {
-                ui.post(
-                    () -> {
-                      if (session == ticket) update(State.RETRY, Groq.explain(e));
-                    });
-              }
-            });
-  }
-
-  void finishTranscript(Dictation.Result result) {
-    destination = Output.load(this);
-    if (result.text.isEmpty()) {
-      reset("No speech detected.");
-      return;
-    }
-    pending = result.text;
-    if ((selectionMoved && destination != Output.COPY) || result.rawOnly)
-      update(
-          State.REVIEW,
-          result.rawOnly
-              ? "Cleanup unavailable. Use the raw transcript?"
-              : "Cursor moved. Insert here?");
-    else insert();
-  }
-
-  private void insert() {
-    if (protectedField || pending == null) return;
-    if (destination != Output.COPY && !alreadyInserted) {
-      InputConnection connection = getCurrentInputConnection();
-      if (connection == null || !connection.commitText(pending, 1)) {
-        update(State.REVIEW, "Could not insert. Try again or cancel.");
-        return;
-      }
-      alreadyInserted = true;
-    }
-    if (destination != Output.INSERT) {
-      try {
-        getSystemService(android.content.ClipboardManager.class)
-            .setPrimaryClip(android.content.ClipData.newPlainText("Dictation", pending));
-      } catch (RuntimeException unavailable) {
-        update(State.REVIEW, "Clipboard unavailable. Try again or cancel.");
-        return;
-      }
-    }
-    back();
+    DictationService.start(this, editor);
   }
 }

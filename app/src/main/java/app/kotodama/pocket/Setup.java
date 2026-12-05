@@ -233,6 +233,10 @@ public final class Setup extends Activity {
               == PackageManager.PERMISSION_GRANTED) toast("Microphone access is enabled.");
           else requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, 1);
         });
+    if (android.os.Build.VERSION.SDK_INT >= 33 &&
+        checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+      button("Allow recording notifications",
+          () -> requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, 2));
     button(
         "Enable voice keyboard",
         () -> startActivity(new Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)));
@@ -297,6 +301,7 @@ public final class Setup extends Activity {
   @Override
   public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
     super.onRequestPermissionsResult(request, permissions, results);
+    if (request != 1) return;
     toast(
         results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED
             ? "Microphone enabled."
